@@ -5,7 +5,7 @@ import { useAuth } from "../hooks/useAuth";
 import { dashboardByRole } from "../utils/roleDashboard";
 
 export default function LoginPage() {
-  const { isAuthenticated, signIn,user } = useAuth();
+  const { isAuthenticated, signIn, user } = useAuth();
   const navigate = useNavigate();
 
 
@@ -14,19 +14,7 @@ export default function LoginPage() {
   async function handleLogin(credentials) {
     const result=await signIn(credentials);
 
-    navigate(dashboardByRole[result.user.role]??"/login",{replace:true})
-    // navigate("/dashboard", { replace: true });
-
-    switch (user.role) {
-      case "Employee":
-        navigate("/employee/dashboard",{replace:true})
-        
-        break;
-    
-      default:
-        navigate("/login",{replace:true})
-
-    }
+    navigate(dashboardByRole[result.user.role] ?? "/login", { replace: true });
   }
 
   return (

@@ -1,6 +1,6 @@
-  const dashboardByRole={
-    Customer :"/customer/dashboard",
+export const dashboardByRole={
+    Customer: "/customer/dashboard",
     Employee: "/employee/dashboard",
-    Manager :"/manager/dashbord",
-    Director:"/director/dashboard",
-   }
+    Manager: "/manager/dashboard",
+    Director: "/director/dashboard",
+};

@@ -10,7 +10,7 @@ export default function RegisterPage() {
   const { isAuthenticated } = useAuth();
   const [notice, setNotice] = useState("");
 
-  if (isAuthenticated) return <Navigate to="/dashboard" replace />;
+  if (isAuthenticated) return <Navigate to="/login" replace />;
 
   async function handleRegistration(data) {
     return registerRequest(data);

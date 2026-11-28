@@ -116,7 +116,7 @@ class CustomerMeSerializer(serializers.ModelSerializer):
           return[
                {
                     "id":sale.id,
-                    "created_at":sale.created,
+                    "created_at":sale.created_at,
                     "total":sum(item.total for item in sale.items.all()),
                }
                for sale in profile.sales.prefetch_related("items").order_by("-created_at")
@@ -130,16 +130,16 @@ class ProductSerializer(serializers.ModelSerializer):
 
 
 class SaleItemInputSerializer(serializers.Serializer):
-     product=serializers.PrimaryKeyRelatedField(queryset=Product.objects.all(is_active=True))
+     product=serializers.PrimaryKeyRelatedField(queryset=Product.objects.filter(is_active=True))
      quantity=serializers.IntegerField(min_value=1)
 
 
-class saleCreateSerializer(serializers.Serializer):
+class SaleCreateSerializer(serializers.Serializer):
      customer=serializers.PrimaryKeyRelatedField(queryset=CustomerProfile.objects.all())
      items=SaleItemInputSerializer(many=True,allow_empty=False)
 
 
-class BranceSerializer(serializers.ModelSerializer):
+class BranchSerializer(serializers.ModelSerializer):
      class Meta:
           model=Branch
           fields=["id","name","address","is_active"]
@@ -147,10 +147,12 @@ class BranceSerializer(serializers.ModelSerializer):
 class PriceUpdateSerializer(serializers.ModelSerializer):
      class Meta:
           model=BranchProductPrice
-          fields=["buying_price","selling price"]
+          fields=["buying_price","selling_price"]
 
      def validate(self,attrs):
-          if attrs["selling price"]<attrs["buying_price"]:
+          buying_price = attrs.get("buying_price", getattr(self.instance, "buying_price", None))
+          selling_price = attrs.get("selling_price", getattr(self.instance, "selling_price", None))
+          if buying_price is not None and selling_price is not None and selling_price < buying_price:
                raise serializers.ValidationError(
                     "Selling price is below buying price; confirm this is intentional ."
                )

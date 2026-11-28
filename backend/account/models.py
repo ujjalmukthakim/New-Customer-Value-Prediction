@@ -95,11 +95,11 @@ class Sale(models.Model):
     branch=models.ForeignKey(Branch,on_delete=models.PROTECT)
     employee=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="sales_recorded")
     customer=models.ForeignKey(CustomerProfile,on_delete=models.PROTECT,related_name="sales")
-    created_at=models.DateTimeField(auto_now=True)
+    created_at=models.DateTimeField(auto_now_add=True)
 
 
 class SaleItem(models.Model):
-    sale=models.ForeignKey(Sale,on_delete=models.CASCADE,related_name="Items")
+    sale=models.ForeignKey(Sale,on_delete=models.CASCADE,related_name="items")
     product=models.ForeignKey(Product,on_delete=models.PROTECT)
     quantity=models.PositiveIntegerField()
     buying_price_at_sale=models.DecimalField(max_digits=10, decimal_places=2)
