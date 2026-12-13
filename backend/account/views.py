@@ -18,17 +18,21 @@ from .serializers import (
     PriceUpdateSerializer,
     ProductSerializer,
     CustomerMeSerializer,
+    CustomerLocationSerializer,
     SaleCreateSerializer,
+    OnlineOrderCreateSerializer,
 )
 
 from .models import(
     Branch,
     BranchProductPrice,
     CustomerProfile,
+    Inventory,
     PriceChange,
     Product,
     Sale,
     SaleItem,
+    StockMovement,
     User,
 )
 
@@ -50,7 +54,7 @@ class RegisterView(generics.CreateAPIView):
         user=serializer.save()
         return Response(
             {
-                "message":"Registration complete. Now wait for admin approval .",
+                "message":"Registration complete. You can sign in now.",
                 "email":user.email,
                 "role":user.role,
                 "is_active":user.is_active,
@@ -114,13 +118,126 @@ class MyCustomerProfileView(generics.RetrieveAPIView):
     def get_object(self):
         if self.request.user.role !=User.Role.Customer:
             raise PermissionDenied("Customer Account Required .")
-        return CustomerProfile.objects.get(user=self.request.user)
+        profile, _ = CustomerProfile.objects.get_or_create(user=self.request.user)
+        return profile
+
+
+class CustomerLocationUpdateView(APIView):
+    permission_classes=[IsAuthenticated]
+
+    def patch(self,request):
+        if request.user.role != User.Role.Customer:
+            raise PermissionDenied("Customer Account Required.")
+        serializer=CustomerLocationSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        for field,value in serializer.validated_data.items():
+            setattr(request.user,field,value)
+        request.user.save(update_fields=list(serializer.validated_data.keys()))
+        profile,_=CustomerProfile.objects.get_or_create(user=request.user)
+        return Response(CustomerMeSerializer(profile).data)
     
 
 class ProductListView(generics.ListAPIView):
-    permission_classes=[IsAuthenticated,IsStaff]
+    permission_classes=[AllowAny]
     serializer_class=ProductSerializer
-    queryset=Product.objects.filter(is_active=True).order_by("name")
+
+    def get_queryset(self):
+        requested_branch=self.request.query_params.get("branch")
+        if requested_branch:
+            try:
+                Branch.objects.get(pk=requested_branch,is_active=True)
+            except (Branch.DoesNotExist,ValueError,TypeError):
+                raise ValidationError({"branch":"Choose a valid active store."})
+        qs=Product.objects.filter(is_active=True).order_by("name")
+        if self.request.user.is_authenticated and self.request.user.role in (User.Role.Manager,User.Role.Employee):
+            qs=qs.filter(inventory__branch_id=self.request.user.brance_id)
+        return qs.distinct()
+
+    def get_serializer_context(self):
+        context=super().get_serializer_context()
+        context["branch_id"]=self.request.query_params.get("branch")
+        return context
+
+
+class ProductCreateView(generics.CreateAPIView):
+    permission_classes=[IsAuthenticated,IsDirector]
+    serializer_class=ProductSerializer
+
+
+class InventoryListView(APIView):
+    permission_classes=[IsAuthenticated,IsStaff]
+
+    def get(self,request):
+        qs=Inventory.objects.select_related("product","branch")
+        if request.user.role in (User.Role.Manager,User.Role.Employee):
+            qs=qs.filter(branch_id=request.user.brance_id)
+        return Response([{"id":i.id,"branch_id":i.branch_id,"branch":i.branch.name,"product_id":i.product_id,"product":i.product.name,"sku":i.product.sku,"quantity":i.quantity,"reorder_level":i.reorder_level,"selling_price":str(getattr(BranchProductPrice.objects.filter(branch=i.branch,product=i.product).first(),"selling_price",0))} for i in qs.order_by("branch__name","product__name")])
+
+
+class InventoryAdjustView(APIView):
+    permission_classes=[IsAuthenticated,IsStaff]
+
+    @transaction.atomic
+    def post(self,request):
+        branch_id=request.data.get("branch")
+        if branch_id:
+            try: branch_id=int(branch_id)
+            except (TypeError,ValueError): raise ValidationError({"branch":"Choose a valid branch."})
+        product_id=request.data.get("product")
+        delta=request.data.get("quantity_change")
+        reason=request.data.get("reason","adjustment")
+        if request.user.role in (User.Role.Manager,User.Role.Employee): branch_id=request.user.brance_id
+        if branch_id is None or not Branch.objects.filter(pk=branch_id).exists():
+            raise ValidationError("Choose a valid branch.")
+        if not Product.objects.filter(pk=product_id,is_active=True).exists():
+            raise ValidationError("Choose a valid active product.")
+        if request.user.role in (User.Role.Manager,User.Role.Employee) and branch_id != request.user.brance_id:
+            raise PermissionDenied("You can only manage your assigned branch.")
+        try:
+            delta=int(delta)
+            if delta == 0: raise ValueError()
+            inventory,_=Inventory.objects.select_for_update().get_or_create(branch_id=branch_id,product_id=product_id)
+        except (TypeError,ValueError,Inventory.DoesNotExist):
+            raise ValidationError("Choose a branch and product with a non-zero stock change.")
+        if inventory.quantity+delta<0: raise ValidationError("Stock cannot become negative.")
+        if reason not in ("restock","adjustment"): reason="adjustment"
+        inventory.quantity+=delta
+        inventory.save(update_fields=["quantity","updated_at"])
+        StockMovement.objects.create(inventory=inventory,quantity_change=delta,reason=reason,note=str(request.data.get("note",""))[:255],changed_by=request.user)
+        return Response({"quantity":inventory.quantity})
+
+
+class OnlineOrderView(APIView):
+    permission_classes=[IsAuthenticated]
+
+    @transaction.atomic
+    def post(self,request):
+        if request.user.role != User.Role.Customer: raise PermissionDenied("Customer account required.")
+        serializer=OnlineOrderCreateSerializer(data=request.data); serializer.is_valid(raise_exception=True)
+        branch_id=request.data.get("branch")
+        items_data=serializer.validated_data["items"]
+        candidates=Inventory.objects.filter(product__in=[x["product"] for x in items_data],quantity__gt=0,branch__is_active=True).select_related("branch")
+        if branch_id: candidates=candidates.filter(branch_id=branch_id)
+        inventory_map={(i.branch_id,i.product_id):i for i in candidates}
+        branch=None
+        for candidate in Branch.objects.filter(is_active=True).order_by("id"):
+            if branch_id and candidate.id!=int(branch_id): continue
+            if all((candidate.id,x["product"].id) in inventory_map and inventory_map[(candidate.id,x["product"].id)].quantity>=x["quantity"] and BranchProductPrice.objects.filter(branch=candidate,product=x["product"]).exists() for x in items_data):
+                branch=candidate; break
+        if branch is None: raise ValidationError("No branch has enough stock for this order.")
+        profile=request.user.customer_profile
+        sale=Sale.objects.create(branch=branch,employee=None,customer=profile,channel="online",status="completed")
+        total=Decimal("0.00")
+        for item in items_data:
+            product=item["product"]; inventory=Inventory.objects.select_for_update().get(branch=branch,product=product)
+            if inventory.quantity<item["quantity"]: raise ValidationError(f"Insufficient stock for {product.name}.")
+            price=BranchProductPrice.objects.get(branch=branch,product=product)
+            SaleItem.objects.create(sale=sale,product=product,quantity=item["quantity"],buying_price_at_sale=price.buying_price,selling_price_at_sale=price.selling_price)
+            inventory.quantity-=item["quantity"]; inventory.save(update_fields=["quantity","updated_at"])
+            StockMovement.objects.create(inventory=inventory,quantity_change=-item["quantity"],reason="online_order",note=f"Order #{sale.id}",changed_by=None)
+            total+=price.selling_price*item["quantity"]
+        profile.lifetime_spend+=total; profile.rank=calculate_rank(profile.lifetime_spend); profile.save(update_fields=["lifetime_spend","rank"])
+        return Response({"id":sale.id,"branch":branch.name,"total":str(total),"created_at":sale.created_at},status=status.HTTP_201_CREATED)
 
 
 class SaleCreateView(APIView):
@@ -161,6 +278,9 @@ class SaleCreateView(APIView):
                         )
                     }
                 )
+            inventory=Inventory.objects.select_for_update().filter(branch=branch,product=product).first()
+            if inventory is None or inventory.quantity<item["quantity"]:
+                raise ValidationError({"items":f"Insufficient stock for {product.name}."})
             SaleItem.objects.create(
                 sale=sale,
                 product=product,
@@ -168,6 +288,9 @@ class SaleCreateView(APIView):
                 buying_price_at_sale=price.buying_price,
                 selling_price_at_sale=price.selling_price,
             )
+            inventory.quantity-=item["quantity"]
+            inventory.save(update_fields=["quantity","updated_at"])
+            StockMovement.objects.create(inventory=inventory,quantity_change=-item["quantity"],reason="branch_sale",note=f"Sale #{sale.id}",changed_by=employee)
         total=sum((item.total for item in sale.items.all()),Decimal("0.00"))
         customer.lifetime_spend+=total
         customer.rank=calculate_rank(customer.lifetime_spend)
@@ -188,16 +311,27 @@ def calculate_rank(lifetime_spend):
 
 class BranchListCreateView(generics.ListCreateAPIView):
     serializer_class = BranchSerializer
-    permission_classes = [IsAuthenticated, IsManager]
+    permission_classes = [IsAuthenticated, IsStaff]
 
     def get_queryset(self):
-        # Current User model has one branch field, so manager access is branch scoped.
+        if self.request.user.role == User.Role.Director:
+            return Branch.objects.all().order_by("name")
         return Branch.objects.filter(id=self.request.user.brance_id)
 
     def perform_create(self, serializer):
-        # This minimal approach allows a manager to create a branch.
-        # Define an explicit managed-branches relationship before deployment.
+        if self.request.user.role != User.Role.Director:
+            raise PermissionDenied("Only directors can create branches.")
         serializer.save()
+
+
+class StoreLocationListView(generics.ListAPIView):
+    permission_classes=[AllowAny]
+    serializer_class=BranchSerializer
+    queryset=Branch.objects.filter(
+        is_active=True,
+        inventory__quantity__gt=0,
+        inventory__product__branchproductprice__isnull=False,
+    ).distinct().order_by("country","city","name")
 
 
 class BranchProductPriceView(APIView):
@@ -231,6 +365,30 @@ class BranchProductPriceView(APIView):
         return Response(serializer.data)
 
 
+class BranchProductSetupView(APIView):
+    permission_classes=[IsAuthenticated,IsStaff]
+
+    @transaction.atomic
+    def post(self,request,branch_id):
+        if request.user.role in (User.Role.Manager,User.Role.Employee) and request.user.brance_id != branch_id:
+            raise PermissionDenied("You can only manage your assigned branch.")
+        try:
+            product=Product.objects.get(pk=request.data.get("product"),is_active=True)
+            quantity=max(0,int(request.data.get("quantity",0)))
+            reorder=max(0,int(request.data.get("reorder_level",5)))
+            buying=Decimal(str(request.data.get("buying_price",0)))
+            selling=Decimal(str(request.data.get("selling_price",0)))
+            if selling<buying: raise ValueError()
+        except (Product.DoesNotExist,ValueError,TypeError): raise ValidationError("Provide a valid product, stock, and prices.")
+        price,_=BranchProductPrice.objects.update_or_create(branch_id=branch_id,product=product,defaults={"buying_price":buying,"selling_price":selling})
+        inventory,created=Inventory.objects.get_or_create(branch_id=branch_id,product=product,defaults={"quantity":quantity,"reorder_level":reorder})
+        inventory.reorder_level=reorder
+        if created and quantity:
+            StockMovement.objects.create(inventory=inventory,quantity_change=quantity,reason="restock",note="Initial branch stock",changed_by=request.user)
+        inventory.save(update_fields=["reorder_level","updated_at"])
+        return Response({"product":product.name,"quantity":inventory.quantity,"buying_price":price.buying_price,"selling_price":price.selling_price})
+
+
 class ManagerReportView(APIView):
     permission_classes = [IsAuthenticated, IsManager]
 
@@ -259,7 +417,7 @@ class DirectorReportView(APIView):
     def get(self, request):
         today = timezone.localdate()
         sales = Sale.objects.filter(created_at__date=today).prefetch_related(
-            "items", "brance"
+            "items", "branch"
         )
 
         branch_profit = defaultdict(lambda: Decimal("0.00"))
@@ -281,6 +439,34 @@ class DirectorReportView(APIView):
             for branch in Branch.objects.filter(is_active=True)
         ]
 
+        branch_lifetime=[]
+        for branch in Branch.objects.filter(is_active=True):
+            rows=SaleItem.objects.filter(sale__branch=branch)
+            branch_lifetime.append({"branch_id":branch.id,"branch_name":branch.name,"city":branch.city,"country":branch.country,"orders":Sale.objects.filter(branch=branch).count(),"revenue":rows.aggregate(v=Sum(F("selling_price_at_sale")*F("quantity"),output_field=DecimalField()))["v"] or Decimal("0.00")})
+
+        markets={}
+        located_profiles=CustomerProfile.objects.select_related("user").filter(user__latitude__isnull=False,user__longitude__isnull=False)
+        for profile in located_profiles:
+            user=profile.user
+            # Coarse 0.1-degree cells keep individual home pins out of the report.
+            cell=(round(float(user.latitude),1),round(float(user.longitude),1))
+            market=markets.setdefault(cell,{"latitude_total":0.0,"longitude_total":0.0,"customer_count":0,"order_count":0,"revenue":Decimal("0.00"),"city_counts":defaultdict(int),"country_counts":defaultdict(int)})
+            market["latitude_total"]+=float(user.latitude); market["longitude_total"]+=float(user.longitude)
+            market["customer_count"]+=1; market["order_count"]+=profile.sales.count(); market["revenue"]+=profile.lifetime_spend
+            if user.city: market["city_counts"][user.city]+=1
+            if user.country: market["country_counts"][user.country]+=1
+
+        located_branches=[(branch,float(branch.latitude),float(branch.longitude)) for branch in Branch.objects.filter(is_active=True,latitude__isnull=False,longitude__isnull=False)]
+        customer_markets=[]
+        for cell,market in markets.items():
+            customers=market["customer_count"]
+            latitude=market["latitude_total"]/customers; longitude=market["longitude_total"]/customers
+            nearest=min(((_distance_km(latitude,longitude,branch_lat,branch_lon),branch) for branch,branch_lat,branch_lon in located_branches),key=lambda value:value[0],default=(None,None))
+            distance,nearest_branch=nearest
+            customer_markets.append({"latitude":round(latitude,3),"longitude":round(longitude,3),"customer_count":customers,"order_count":market["order_count"],"revenue":market["revenue"],"city":max(market["city_counts"],key=market["city_counts"].get,default="Customer market"),"country":max(market["country_counts"],key=market["country_counts"].get,default=""),"nearest_branch":nearest_branch.name if nearest_branch else None,"nearest_branch_distance_km":round(distance,1) if distance is not None else None})
+        customer_markets.sort(key=lambda market:(market["revenue"],market["customer_count"]),reverse=True)
+        branch_recommendations=[{**market,"recommendation":"High customer demand with no nearby branch","demand_rank":index+1} for index,market in enumerate(customer_markets) if market["customer_count"]>=2 and (market["nearest_branch_distance_km"] is None or market["nearest_branch_distance_km"]>=5)][:10]
+
         top_products = [
             {
                 "product_id": product.id,
@@ -296,7 +482,20 @@ class DirectorReportView(APIView):
             "total_daily_profit": total_profit,
             "branches": branches,
             "top_products": top_products[:10],
+            "branch_performance":branch_lifetime,
+            "low_stock":list(Inventory.objects.filter(quantity__lte=F("reorder_level")).values("branch__name","product__name","quantity","reorder_level")),
+            "customer_markets":customer_markets,
+            "branch_recommendations":branch_recommendations,
+            "unmapped_customer_count":CustomerProfile.objects.filter(user__latitude__isnull=True).count(),
         })
+
+
+def _distance_km(lat1,lon1,lat2,lon2):
+    from math import asin,cos,radians,sin,sqrt
+    lat1,lon1,lat2,lon2=map(radians,(lat1,lon1,lat2,lon2))
+    dlat=lat2-lat1; dlon=lon2-lon1
+    value=sin(dlat/2)**2+cos(lat1)*cos(lat2)*sin(dlon/2)**2
+    return 6371*2*asin(sqrt(value))
 
 
 

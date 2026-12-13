@@ -1,4 +1,4 @@
-import { createContext, useCallback, useMemo, useState } from "react";
+import { createContext, useCallback, useEffect, useMemo, useState } from "react";
 import { loginRequest } from "../services/authService";
 import {
   clearSession,
@@ -10,6 +10,12 @@ export const AuthContext = createContext(null);
 
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(getStoredUser);
+
+  useEffect(() => {
+    const expireSession = () => setUser(null);
+    window.addEventListener("auth:expired", expireSession);
+    return () => window.removeEventListener("auth:expired", expireSession);
+  }, []);
 
   const signIn = useCallback(async (credentials) => {
     const result = await loginRequest(credentials);

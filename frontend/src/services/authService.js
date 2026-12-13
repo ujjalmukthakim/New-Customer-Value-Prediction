@@ -22,9 +22,19 @@ export async function getMyCustomerProfile() {
   return (await apiClient.get("customers/me/")).data;
 }
 
-export async function getProducts() {
-  return (await apiClient.get("products/")).data;
+export async function updateMyCustomerLocation(location) {
+  return (await apiClient.patch("customers/location/", location)).data;
 }
+
+export async function getProducts(branchId) {
+  return (await apiClient.get("products/", { params: branchId ? { branch: branchId } : {}, skipAuth: true })).data;
+}
+
+export async function createProduct(data) { return (await apiClient.post("products/manage/", data)).data; }
+export async function getInventory() { return (await apiClient.get("inventory/")).data; }
+export async function adjustInventory(data) { return (await apiClient.post("inventory/adjust/", data)).data; }
+export async function setupBranchProduct(branchId, data) { return (await apiClient.post(`branches/${branchId}/catalog/`, data)).data; }
+export async function placeOrder(data) { return (await apiClient.post("orders/", data)).data; }
 
 export async function createSale(saleData) {
   return (await apiClient.post("sales/", saleData)).data;
@@ -33,6 +43,7 @@ export async function createSale(saleData) {
 export async function getBranches() {
   return (await apiClient.get("branches/")).data;
 }
+export async function getStoreLocations() { return (await apiClient.get("store-locations/", { skipAuth: true })).data; }
 
 export async function createBranch(branchData) {
   return (await apiClient.post("branches/", branchData)).data;

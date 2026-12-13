@@ -19,7 +19,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout
       title="Create your account"
-      description="Your account needs administrator approval before you can sign in."
+      description="Create your account and start exploring the collection."
       footer={<>Already registered? <Link to="/login">Sign in</Link></>}
     >
       {notice && <Alert variant="success">{notice}</Alert>}

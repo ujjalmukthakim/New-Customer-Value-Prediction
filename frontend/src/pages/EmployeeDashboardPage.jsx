@@ -4,8 +4,10 @@ import Button from "../components/common/Button";
 import { ErrorState, LoadingState } from "../components/common/DataState";
 import { createCustomer, createSale, getCustomers, getProducts } from "../services/authService";
 import { getErrorMessage } from "../utils/errorMessage";
+import { formatTaka } from "../utils/currency";
 
 const initialCustomer = { email: "", password: "", first_name: "", last_name: "", phone_number: "", address: "", brance: "" };
+const valueClass = (rank = "") => `customer-value-${String(rank).toLowerCase() || "unknown"}`;
 
 export default function EmployeeDashboardPage() {
   const [customers, setCustomers] = useState([]);
@@ -69,7 +71,7 @@ export default function EmployeeDashboardPage() {
         customer: Number(customerId),
         items: [{ product: Number(productId), quantity: Number(quantity) }],
       });
-      setNotice(`Sale #${sale.id} recorded. Total: ${Number(sale.total).toFixed(2)}.`);
+      setNotice(`Sale #${sale.id} recorded. Total: ${formatTaka(sale.total)}.`);
     } catch (error) {
       setError(getErrorMessage(error));
     } finally {
@@ -110,6 +112,9 @@ export default function EmployeeDashboardPage() {
           <label className="field"><span>Quantity</span><input type="number" min="1" value={quantity} onChange={(e) => setQuantity(e.target.value)} required /></label>
           <Button disabled={saving}>{saving ? "Saving…" : "Record sale"}</Button>
         </form>}
+      </section>
+      <section className="panel"><div className="section-title"><div><p className="eyebrow">CUSTOMER RELATIONSHIPS</p><h3>Customer value</h3><p className="muted-copy">Name colors follow each customer’s current loyalty tier.</p></div><span className="pill">{customers.length} customers</span></div>
+        {customers.length ? <div className="table-wrap"><table><thead><tr><th>Customer</th><th>Value tier</th><th>Lifetime spend</th></tr></thead><tbody>{customers.map((customer) => <tr key={customer.id}><td className="value-customer-cell"><span className={`customer-value-name ${valueClass(customer.rank)}`}>{customer.first_name} {customer.last_name}</span><small>{customer.email}</small></td><td><span className={`value-rank rank-${String(customer.rank).toLowerCase()}`}>{customer.rank}</span></td><td>{formatTaka(customer.lifetime_spend)}</td></tr>)}</tbody></table></div> : <p className="muted-copy">Customer value summaries will appear here.</p>}
       </section>
       <section className="panel"><h3>Add a customer</h3><form className="form" onSubmit={submitCustomer}>
         <div className="form-grid">

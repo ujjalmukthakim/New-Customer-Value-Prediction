@@ -9,8 +9,10 @@ frontend and a Django REST Framework backend.
 - Role specific dashboards for customers, employees, managers, and directors
 - Employee customer creation and sale recording
 - Customer lifetime spend, rank, and purchase history
+- Customer address selection using Google Maps and customer origin insights for directors
 - Branch product prices and daily profit reports
 - Director reports for branch profit and top selling products
+- Branch demand recommendations from aggregated customer map locations
 
 ## Requirements
 
@@ -46,12 +48,13 @@ local `.env` file if the backend does not run at the configured default.
 
 ## User roles
 
-- Customers can view their profile and purchase history.
+- Customers can browse branch stock, place online orders, save their primary map location, and view their rank and purchase history.
 - Employees can create customer accounts and record sales.
+- Employees see customers highlighted by loyalty rank and lifetime spend.
 - Managers can see their assigned branch report and update its product prices.
-- Directors can view daily profit across branches and top selling products.
+- Directors can view daily profit, customer demand markets, branch recommendations, and top selling products.
 
-New customer registrations are inactive until an administrator activates them.
+Set `VITE_GOOGLE_MAPS_API_KEY` to enable Google Maps pin selection and place search. Without it, the location form offers a Google Maps preview and manual location entry.
 
 ## Development checks
 

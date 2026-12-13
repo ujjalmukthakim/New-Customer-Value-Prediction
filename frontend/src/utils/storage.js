@@ -25,6 +25,14 @@ export function getAccessToken() {
   return sessionStorage.getItem(ACCESS_TOKEN_KEY);
 }
 
+export function getRefreshToken() {
+  return sessionStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+export function updateAccessToken(access) {
+  sessionStorage.setItem(ACCESS_TOKEN_KEY, access);
+}
+
 export function clearSession() {
   sessionStorage.removeItem(ACCESS_TOKEN_KEY);
   sessionStorage.removeItem(REFRESH_TOKEN_KEY);

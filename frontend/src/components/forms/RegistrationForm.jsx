@@ -1,6 +1,7 @@
 import { useState } from "react";
 import Button from "../common/Button";
 import { getErrorMessage } from "../../utils/errorMessage";
+import GoogleMapLocationPicker from "../common/GoogleMapLocationPicker";
 
 const initialForm = {
   email: "",
@@ -10,7 +11,10 @@ const initialForm = {
   phone_number: "",
   address: "",
   role: "Customer",
-  brance: "",
+  city: "",
+  country: "",
+  latitude: null,
+  longitude: null,
 };
 
 export default function RegistrationForm({ onRegister, onRegistered }) {
@@ -31,9 +35,12 @@ export default function RegistrationForm({ onRegister, onRegistered }) {
     setLoading(true);
 
     try {
+      if (!form.address.trim()) {
+        setError("Add your main address using the map or address search.");
+        return;
+      }
       const result = await onRegister({
         ...form,
-        brance: Number(form.brance),
       });
       setForm(initialForm);
       onRegistered?.(result);
@@ -114,32 +121,10 @@ export default function RegistrationForm({ onRegister, onRegistered }) {
         </label>
       </div>
 
-      <label className="field">
-        <span>Branch ID</span>
-        <input
-          type="number"
-          name="brance"
-          min="1"
-          value={form.brance}
-          onChange={updateField}
-          required
-        />
-        <small>
-          Enter the ID of an active branch. The backend creates customer
-          accounts as inactive until approved.
-        </small>
-      </label>
-
-      <label className="field">
-        <span>Address</span>
-        <textarea
-          name="address"
-          rows="3"
-          autoComplete="street-address"
-          value={form.address}
-          onChange={updateField}
-        />
-      </label>
+      <GoogleMapLocationPicker
+        value={form}
+        onChange={(location) => setForm((current) => ({ ...current, ...location }))}
+      />
 
       <Button disabled={loading}>
         {loading ? "Creating account…" : "Create account"}

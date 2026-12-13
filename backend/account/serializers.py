@@ -1,6 +1,7 @@
 from rest_framework import serializers
 from django.contrib.auth import authenticate
 from django.db import transaction
+from django.db.models import Sum
 
 
 
@@ -20,9 +21,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
 
     password=serializers.CharField(write_only=True,min_length=8)
 
-    brance=serializers.PrimaryKeyRelatedField(
-        queryset=Branch.objects.filter(is_active=True)
-    )
+    brance=serializers.PrimaryKeyRelatedField(queryset=Branch.objects.filter(is_active=True),required=False,allow_null=True)
 
     class Meta:
         model = User
@@ -34,6 +33,10 @@ class RegistrationSerializer(serializers.ModelSerializer):
             "last_name",
             "phone_number",
             "address",
+            "city",
+            "country",
+            "latitude",
+            "longitude",
             "role",
             "brance"
         ]
@@ -47,7 +50,7 @@ class RegistrationSerializer(serializers.ModelSerializer):
             user=User.objects.create_user(
                 password=password,
                 role=User.Role.Customer,
-                is_active=False,
+                is_active=True,
                 **validated_data
             )
             # after creating user , instantly i create customer profile .
@@ -93,10 +96,12 @@ class CustomerListSerializer(serializers.ModelSerializer):
      first_name=serializers.CharField(source="user.first_name",read_only=True)
      last_name=serializers.CharField(source="user.last_name",read_only=True)
      email=serializers.EmailField(source="user.email",read_only=True)
+     city=serializers.CharField(source="user.city",read_only=True)
+     country=serializers.CharField(source="user.country",read_only=True)
 
      class Meta :
           model = CustomerProfile
-          fields=["id","first_name","last_name","email","rank","lifetime_spend"]
+          fields=["id","first_name","last_name","email","rank","lifetime_spend","city","country"]
 
 
 class CustomerMeSerializer(serializers.ModelSerializer):
@@ -104,12 +109,17 @@ class CustomerMeSerializer(serializers.ModelSerializer):
      last_name=serializers.CharField(source="user.last_name",read_only=True)
      email=serializers.CharField(source="user.email",read_only=True)
      phone_number=serializers.CharField(source="user.phone_number",read_only=True)
+     address=serializers.CharField(source="user.address",read_only=True,allow_blank=True)
+     city=serializers.CharField(source="user.city",read_only=True,allow_blank=True)
+     country=serializers.CharField(source="user.country",read_only=True,allow_blank=True)
+     latitude=serializers.DecimalField(source="user.latitude",max_digits=9,decimal_places=6,read_only=True,allow_null=True)
+     longitude=serializers.DecimalField(source="user.longitude",max_digits=9,decimal_places=6,read_only=True,allow_null=True)
      sales=serializers.SerializerMethodField()
 
      class Meta:
           model = CustomerProfile
           fields=[
-               "id","first_name","last_name","email","phone_number","rank","lifetime_spend","sales",
+               "id","first_name","last_name","email","phone_number","address","city","country","latitude","longitude","rank","lifetime_spend","sales",
           ]
 
      def get_sales(self,profile):
@@ -124,9 +134,32 @@ class CustomerMeSerializer(serializers.ModelSerializer):
      
 
 class ProductSerializer(serializers.ModelSerializer):
+     price=serializers.SerializerMethodField()
+     stock=serializers.SerializerMethodField()
      class Meta:
           model=Product
-          fields=["id","name","sku","is_active"]
+          fields=["id","name","sku","image_url","is_active","price","stock"]
+          extra_kwargs={"is_active":{"required":False}}
+
+     def get_price(self,product):
+          from .models import BranchProductPrice,Inventory
+          branch_id=self.context.get("branch_id")
+          prices=BranchProductPrice.objects.filter(product=product,branch__is_active=True)
+          if branch_id: prices=prices.filter(branch_id=branch_id)
+          prices=prices.order_by("selling_price")
+          for price in prices:
+               inv=Inventory.objects.filter(branch=price.branch,product=product).first()
+               if inv and inv.quantity>0: return str(price.selling_price)
+          return None
+
+     def get_stock(self,product):
+          from .models import Inventory,BranchProductPrice
+          branch_id=self.context.get("branch_id")
+          rows=Inventory.objects.filter(product=product,branch__is_active=True,quantity__gt=0)
+          if branch_id: rows=rows.filter(branch_id=branch_id)
+          priced_branches=BranchProductPrice.objects.filter(product=product).values_list("branch_id",flat=True)
+          rows=rows.filter(branch_id__in=priced_branches)
+          return rows.aggregate(total=Sum("quantity"))["total"] or 0
 
 
 class SaleItemInputSerializer(serializers.Serializer):
@@ -139,10 +172,30 @@ class SaleCreateSerializer(serializers.Serializer):
      items=SaleItemInputSerializer(many=True,allow_empty=False)
 
 
+class OnlineOrderCreateSerializer(serializers.Serializer):
+     items=SaleItemInputSerializer(many=True,allow_empty=False)
+
+
+class CustomerLocationSerializer(serializers.Serializer):
+     address=serializers.CharField(max_length=500)
+     city=serializers.CharField(max_length=100,allow_blank=True,required=False)
+     country=serializers.CharField(max_length=100,allow_blank=True,required=False)
+     latitude=serializers.DecimalField(max_digits=9,decimal_places=6,allow_null=True,required=False)
+     longitude=serializers.DecimalField(max_digits=9,decimal_places=6,allow_null=True,required=False)
+
+     def validate(self,attrs):
+          latitude=attrs.get("latitude"); longitude=attrs.get("longitude")
+          if (latitude is None) != (longitude is None):
+               raise serializers.ValidationError("Provide both map coordinates or leave both empty.")
+          if latitude is not None and not (-90<=latitude<=90 and -180<=longitude<=180):
+               raise serializers.ValidationError("Map coordinates are outside the valid range.")
+          return attrs
+
+
 class BranchSerializer(serializers.ModelSerializer):
      class Meta:
           model=Branch
-          fields=["id","name","address","is_active"]
+          fields=["id","name","address","city","country","latitude","longitude","is_active"]
 
 class PriceUpdateSerializer(serializers.ModelSerializer):
      class Meta:

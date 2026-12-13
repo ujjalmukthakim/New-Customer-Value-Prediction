@@ -10,6 +10,10 @@ from django.conf import settings
 class Branch(models.Model):
     name=models.CharField(max_length=50,unique=True)
     address=models.TextField(blank=True,null=True)
+    city=models.CharField(max_length=100,blank=True)
+    country=models.CharField(max_length=100,blank=True)
+    latitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
+    longitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
     is_active=models.BooleanField(default=True)
 
     def __str__(self):
@@ -28,6 +32,10 @@ class User(AbstractUser):
     email=models.EmailField(unique=True)
     address=models.TextField(blank=True,null=True)
     phone_number=models.TextField(max_length=15,blank=True,null=True)
+    city=models.CharField(max_length=100,blank=True)
+    country=models.CharField(max_length=100,blank=True)
+    latitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
+    longitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
 
     role=models.CharField(
         max_length=20,
@@ -62,6 +70,7 @@ class CustomerProfile(models.Model):
 class Product(models.Model):
     name=models.CharField(max_length=150,unique=True)
     sku=models.CharField(max_length=50,unique=True)
+    image_url=models.URLField(blank=True)
     is_active=models.BooleanField(default=True)
 
     def __str__(self):
@@ -82,6 +91,31 @@ class BranchProductPrice(models.Model):
             )
         ]
 
+
+class Inventory(models.Model):
+    branch=models.ForeignKey(Branch,on_delete=models.CASCADE,related_name="inventory")
+    product=models.ForeignKey(Product,on_delete=models.CASCADE,related_name="inventory")
+    quantity=models.PositiveIntegerField(default=0)
+    reorder_level=models.PositiveIntegerField(default=5)
+    updated_at=models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints=[models.UniqueConstraint(fields=["branch","product"],name="unique_inventory_per_branch_product")]
+
+
+class StockMovement(models.Model):
+    class Reason(models.TextChoices):
+        RESTOCK="restock","Restock"
+        ADJUSTMENT="adjustment","Manual adjustment"
+        ONLINE_ORDER="online_order","Online order"
+        BRANCH_SALE="branch_sale","Branch sale"
+    inventory=models.ForeignKey(Inventory,on_delete=models.PROTECT,related_name="movements")
+    quantity_change=models.IntegerField()
+    reason=models.CharField(max_length=20,choices=Reason.choices)
+    note=models.CharField(max_length=255,blank=True)
+    changed_by=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,null=True,blank=True)
+    created_at=models.DateTimeField(auto_now_add=True)
+
 class PriceChange(models.Model):
     branch_product_price=models.ForeignKey(BranchProductPrice,on_delete=models.PROTECT,related_name="price_history")
     buying_price=models.DecimalField(max_digits=10, decimal_places=2)
@@ -93,9 +127,11 @@ class PriceChange(models.Model):
 
 class Sale(models.Model):
     branch=models.ForeignKey(Branch,on_delete=models.PROTECT)
-    employee=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="sales_recorded")
+    employee=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="sales_recorded",null=True,blank=True)
     customer=models.ForeignKey(CustomerProfile,on_delete=models.PROTECT,related_name="sales")
     created_at=models.DateTimeField(auto_now_add=True)
+    channel=models.CharField(max_length=20,default="branch")
+    status=models.CharField(max_length=20,default="completed")
 
 
 class SaleItem(models.Model):
