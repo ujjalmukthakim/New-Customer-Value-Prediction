@@ -57,7 +57,7 @@ export default function CustomerDashboardPage() {
   async function checkout() {
     setError(""); setNotice(""); setCheckingOut(true);
     try {
-      const order = await placeOrder({ branch: branchId ? Number(branchId) : undefined, items: Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([product, quantity]) => ({ product: Number(product), quantity: Number(quantity) })) });
+      const order = await placeOrder({ branch: branchId ? Number(branchId) : undefined, address: location.address, city: location.city, country: location.country, latitude: location.latitude, longitude: location.longitude, items: Object.entries(cart).filter(([, quantity]) => quantity > 0).map(([product, quantity]) => ({ product: Number(product), quantity: Number(quantity) })) });
       setNotice(`Order #${order.id} placed. Fulfilled by ${order.branch}. Total ${money(order.total)}.`);
       setCart({}); setProfile(await getMyCustomerProfile());
     } catch (requestError) { setError(getErrorMessage(requestError)); }
@@ -90,7 +90,7 @@ export default function CustomerDashboardPage() {
     </section>
 
     <section className="panel location-panel" id="main-address"><div className="section-title"><div><p className="eyebrow">PERSONAL DETAILS</p><h3>Your main address</h3><p className="muted-copy">Set your home area on Google Maps to help us understand where customers shop from.</p></div><span className={location.latitude && location.longitude ? "status-good" : "status-low"}>{location.latitude && location.longitude ? "Map location saved" : "Address not set"}</span></div>
-      <form className="form" onSubmit={saveLocation}><GoogleMapLocationPicker value={location} onChange={setLocation} /><Button disabled={savingLocation || !location.address.trim()}>{savingLocation ? "Saving address…" : "Save main address"}</Button></form>
+      <form className="form" onSubmit={saveLocation}><GoogleMapLocationPicker value={location} onChange={setLocation} /><p className="muted-copy">This location is also used as the default location for your orders and to calculate approximate customer demand areas.</p><Button disabled={savingLocation || !location.address.trim()}>{savingLocation ? "Saving address…" : "Save main address"}</Button></form>
     </section>
 
     <section className="panel" id="shop"><div className="section-title"><div><p className="eyebrow">THE COLLECTION</p><h3>Shop the catalog</h3><p className="muted-copy">Browse products available at a store near you.</p></div><div className="shop-controls"><label className="field"><span>Fulfilled by</span><select value={branchId} onChange={(event) => changeBranch(event.target.value)}><option value="">All available stores</option>{locations.map((store) => <option key={store.id} value={store.id}>{store.name} · {[store.city, store.country].filter(Boolean).join(", ")}</option>)}</select></label><span className="muted-copy">{cartCount} items in bag</span></div></div>

@@ -129,6 +129,13 @@ class Sale(models.Model):
     branch=models.ForeignKey(Branch,on_delete=models.PROTECT)
     employee=models.ForeignKey(settings.AUTH_USER_MODEL,on_delete=models.PROTECT,related_name="sales_recorded",null=True,blank=True)
     customer=models.ForeignKey(CustomerProfile,on_delete=models.PROTECT,related_name="sales")
+    # Store the destination supplied for this order so market analysis reflects
+    # actual order locations, even if the customer's saved address later changes.
+    order_address=models.TextField(blank=True)
+    order_city=models.CharField(max_length=100,blank=True)
+    order_country=models.CharField(max_length=100,blank=True)
+    order_latitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
+    order_longitude=models.DecimalField(max_digits=9,decimal_places=6,null=True,blank=True)
     created_at=models.DateTimeField(auto_now_add=True)
     channel=models.CharField(max_length=20,default="branch")
     status=models.CharField(max_length=20,default="completed")

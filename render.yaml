@@ -3,7 +3,7 @@ services:
     name: valuecustomer-api
     runtime: python
     rootDir: backend
-    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
     startCommand: gunicorn CustomerValue.wsgi:application
     envVars:
       - key: PYTHON_VERSION
@@ -22,8 +22,11 @@ services:
         sync: false
       - key: CSRF_TRUSTED_ORIGINS
         sync: false
+      - key: SECURE_SSL_REDIRECT
+        value: "True"
+    preDeployCommand: python manage.py migrate
 databases:
   - name: valuecustomer-db
-    plan: 0.1c-256mb
+    plan: basic-256mb
     databaseName: valuecustomer
     user: valuecustomer

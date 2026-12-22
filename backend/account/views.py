@@ -226,7 +226,18 @@ class OnlineOrderView(APIView):
                 branch=candidate; break
         if branch is None: raise ValidationError("No branch has enough stock for this order.")
         profile=request.user.customer_profile
-        sale=Sale.objects.create(branch=branch,employee=None,customer=profile,channel="online",status="completed")
+        sale=Sale.objects.create(
+            branch=branch,
+            employee=None,
+            customer=profile,
+            channel="online",
+            status="completed",
+            order_address=serializer.validated_data.get("address", request.user.address or ""),
+            order_city=serializer.validated_data.get("city", request.user.city or ""),
+            order_country=serializer.validated_data.get("country", request.user.country or ""),
+            order_latitude=serializer.validated_data.get("latitude", request.user.latitude),
+            order_longitude=serializer.validated_data.get("longitude", request.user.longitude),
+        )
         total=Decimal("0.00")
         for item in items_data:
             product=item["product"]; inventory=Inventory.objects.select_for_update().get(branch=branch,product=product)
@@ -444,28 +455,55 @@ class DirectorReportView(APIView):
             rows=SaleItem.objects.filter(sale__branch=branch)
             branch_lifetime.append({"branch_id":branch.id,"branch_name":branch.name,"city":branch.city,"country":branch.country,"orders":Sale.objects.filter(branch=branch).count(),"revenue":rows.aggregate(v=Sum(F("selling_price_at_sale")*F("quantity"),output_field=DecimalField()))["v"] or Decimal("0.00")})
 
+        # Use coordinates supplied with actual orders. Grouping into 0.1-degree
+        # cells provides area-level recommendations without exposing exact pins.
         markets={}
-        located_profiles=CustomerProfile.objects.select_related("user").filter(user__latitude__isnull=False,user__longitude__isnull=False)
-        for profile in located_profiles:
-            user=profile.user
-            # Coarse 0.1-degree cells keep individual home pins out of the report.
-            cell=(round(float(user.latitude),1),round(float(user.longitude),1))
-            market=markets.setdefault(cell,{"latitude_total":0.0,"longitude_total":0.0,"customer_count":0,"order_count":0,"revenue":Decimal("0.00"),"city_counts":defaultdict(int),"country_counts":defaultdict(int)})
-            market["latitude_total"]+=float(user.latitude); market["longitude_total"]+=float(user.longitude)
-            market["customer_count"]+=1; market["order_count"]+=profile.sales.count(); market["revenue"]+=profile.lifetime_spend
-            if user.city: market["city_counts"][user.city]+=1
-            if user.country: market["country_counts"][user.country]+=1
+        geocoded_orders=Sale.objects.filter(
+            channel="online",
+            order_latitude__isnull=False,
+            order_longitude__isnull=False,
+        ).select_related("customer__user")
+        for sale in geocoded_orders:
+            lat=float(sale.order_latitude); lon=float(sale.order_longitude)
+            cell=(round(lat,1),round(lon,1))
+            market=markets.setdefault(cell,{"latitude_total":0.0,"longitude_total":0.0,"order_count":0,"customer_ids":set(),"revenue":Decimal("0.00"),"city_counts":defaultdict(int),"country_counts":defaultdict(int)})
+            market["latitude_total"]+=lat; market["longitude_total"]+=lon
+            market["order_count"]+=1
+            market["customer_ids"].add(sale.customer_id)
+            market["revenue"]+=sum((item.total for item in sale.items.all()),Decimal("0.00"))
+            city=sale.order_city or sale.customer.user.city
+            country=sale.order_country or sale.customer.user.country
+            if city: market["city_counts"][city]+=1
+            if country: market["country_counts"][country]+=1
 
         located_branches=[(branch,float(branch.latitude),float(branch.longitude)) for branch in Branch.objects.filter(is_active=True,latitude__isnull=False,longitude__isnull=False)]
         customer_markets=[]
         for cell,market in markets.items():
-            customers=market["customer_count"]
-            latitude=market["latitude_total"]/customers; longitude=market["longitude_total"]/customers
+            order_count=market["order_count"]
+            latitude=market["latitude_total"]/order_count; longitude=market["longitude_total"]/order_count
             nearest=min(((_distance_km(latitude,longitude,branch_lat,branch_lon),branch) for branch,branch_lat,branch_lon in located_branches),key=lambda value:value[0],default=(None,None))
             distance,nearest_branch=nearest
-            customer_markets.append({"latitude":round(latitude,3),"longitude":round(longitude,3),"customer_count":customers,"order_count":market["order_count"],"revenue":market["revenue"],"city":max(market["city_counts"],key=market["city_counts"].get,default="Customer market"),"country":max(market["country_counts"],key=market["country_counts"].get,default=""),"nearest_branch":nearest_branch.name if nearest_branch else None,"nearest_branch_distance_km":round(distance,1) if distance is not None else None})
+            customers=len(market["customer_ids"])
+            customer_markets.append({"latitude":round(latitude,3),"longitude":round(longitude,3),"customer_count":customers,"order_count":order_count,"revenue":market["revenue"],"city":max(market["city_counts"],key=market["city_counts"].get,default="Customer market"),"country":max(market["country_counts"],key=market["country_counts"].get,default=""),"nearest_branch":nearest_branch.name if nearest_branch else None,"nearest_branch_distance_km":round(distance,1) if distance is not None else None})
         customer_markets.sort(key=lambda market:(market["revenue"],market["customer_count"]),reverse=True)
-        branch_recommendations=[{**market,"recommendation":"High customer demand with no nearby branch","demand_rank":index+1} for index,market in enumerate(customer_markets) if market["customer_count"]>=2 and (market["nearest_branch_distance_km"] is None or market["nearest_branch_distance_km"]>=5)][:10]
+        branch_recommendations=[{**market,"recommendation":"Order demand is clustered here and the nearest branch is at least 5 km away.","demand_rank":index+1,"demand_score":round(min(100, market["order_count"]*8 + market["customer_count"]*12 + min(float(market["revenue"])/1000,20)),1)} for index,market in enumerate(customer_markets) if market["customer_count"]>=2 and (market["nearest_branch_distance_km"] is None or market["nearest_branch_distance_km"]>=5)][:10]
+
+        # Explainable customer value score: spend, repeat orders, and recency.
+        customer_rows=[]
+        profiles=CustomerProfile.objects.select_related("user").prefetch_related("sales__items")
+        for profile in profiles:
+            customer_sales=list(profile.sales.all())
+            order_count=len(customer_sales)
+            spend=profile.lifetime_spend
+            last_purchase=max((sale.created_at for sale in customer_sales),default=None)
+            days_since=(timezone.now()-last_purchase).days if last_purchase else None
+            spend_score=min(50.0,float(spend)/2000)
+            repeat_score=min(30.0,max(0,order_count-1)*5)
+            recency_score=20.0 if days_since is not None and days_since<=30 else 12.0 if days_since is not None and days_since<=90 else 5.0 if days_since is not None and days_since<=180 else 0.0
+            score=round(spend_score+repeat_score+recency_score,1)
+            user=profile.user
+            customer_rows.append({"customer_id":profile.id,"name":user.get_full_name() or user.email,"city":user.city,"country":user.country,"lifetime_spend":str(spend),"order_count":order_count,"days_since_last_order":days_since,"value_score":score,"score_factors":{"spend":round(spend_score,1),"repeat_orders":round(repeat_score,1),"recency":recency_score}})
+        customer_rows.sort(key=lambda row:(row["value_score"],float(row["lifetime_spend"])),reverse=True)
 
         top_products = [
             {
@@ -486,7 +524,8 @@ class DirectorReportView(APIView):
             "low_stock":list(Inventory.objects.filter(quantity__lte=F("reorder_level")).values("branch__name","product__name","quantity","reorder_level")),
             "customer_markets":customer_markets,
             "branch_recommendations":branch_recommendations,
-            "unmapped_customer_count":CustomerProfile.objects.filter(user__latitude__isnull=True).count(),
+            "top_customers":customer_rows[:10],
+            "unmapped_customer_count":CustomerProfile.objects.filter(sales__channel="online",sales__order_latitude__isnull=True).distinct().count(),
         })
 
 

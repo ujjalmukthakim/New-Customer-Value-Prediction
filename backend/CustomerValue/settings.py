@@ -28,6 +28,9 @@ SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-dev-only-valuecustome
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = os.environ.get('DEBUG', 'True').lower() == 'true'
 
+if not DEBUG and SECRET_KEY == 'django-insecure-dev-only-valuecustomer-key':
+    raise RuntimeError('Set SECRET_KEY to a secure value when DEBUG is disabled.')
+
 ALLOWED_HOSTS = [host.strip() for host in os.environ.get('ALLOWED_HOSTS','localhost,127.0.0.1').split(',') if host.strip()]
 
 
@@ -95,6 +98,21 @@ if os.environ.get('DATABASE_URL'):
 
 CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get('CORS_ALLOWED_ORIGINS','http://localhost:5173').split(',') if origin.strip()]
 CSRF_TRUSTED_ORIGINS = [origin.strip() for origin in os.environ.get('CSRF_TRUSTED_ORIGINS','').split(',') if origin.strip()]
+
+# Render terminates HTTPS before forwarding requests to Django. Trust its proxy
+# header so Django can enforce HTTPS and mark cookies secure correctly.
+if os.environ.get('RENDER') == 'true':
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+if not DEBUG:
+    SECURE_SSL_REDIRECT = os.environ.get('SECURE_SSL_REDIRECT', 'True').lower() == 'true'
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_CONTENT_TYPE_NOSNIFF = True
+    X_FRAME_OPTIONS = 'DENY'
+    SECURE_HSTS_SECONDS = int(os.environ.get('SECURE_HSTS_SECONDS', '31536000'))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 
 # Password validation

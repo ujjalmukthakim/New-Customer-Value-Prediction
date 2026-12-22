@@ -1,76 +1,58 @@
-# ValueCustomer
+# ValueCustomer deployment
 
-ValueCustomer is a branch based customer value application. It has a React
-frontend and a Django REST Framework backend.
+The frontend is a Vite single page app. Deploy it as a Vercel project with
+`frontend` as its root directory. The Django API is deployed separately on
+Render; Vite embeds the API URL at build time.
 
-## Features
+## Vercel project settings
 
-- Customer registration and sign in
-- Role specific dashboards for customers, employees, managers, and directors
-- Employee customer creation and sale recording
-- Customer lifetime spend, rank, and purchase history
-- Customer address selection using Google Maps and customer origin insights for directors
-- Branch product prices and daily profit reports
-- Director reports for branch profit and top selling products
-- Branch demand recommendations from aggregated customer map locations
+- Framework preset: **Vite**
+- Root directory: **frontend**
+- Build command: `npm run build`
+- Output directory: `dist`
+- Install command: `npm install`
+- Node.js version: 22.x (or newer supported by the selected Vite version)
 
-## Requirements
+Add these project environment variables for **Production**, **Preview**, and
+**Development** as appropriate:
 
-- Node.js and npm
-- Python 3.10 or newer
-- The Python packages listed in `backend/requirements.txt` (if available)
+| Name | Value |
+| --- | --- |
+| `VITE_API_BASE_URL` | `https://valuecustomer-api.onrender.com/api/auth/` (replace with your Render service URL) |
+| `VITE_GOOGLE_MAPS_API_KEY` | Optional browser key restricted to your Vercel domains; leave unset if maps autocomplete is not needed |
 
-## Run the backend
+Redeploy after changing environment variables. The Vercel rewrite in
+`vercel.json` serves `index.html` for client-side routes such as `/login` and
+`/dashboard`.
 
-```sh
-cd backend
-python -m pip install Django djangorestframework djangorestframework-simplejwt django-cors-headers
-python manage.py migrate
-python manage.py runserver
+## Render and CORS
+
+The repository-root `render.yaml` defines a Django web service and managed
+PostgreSQL database. Create the Blueprint from that file, or use the equivalent
+settings below. Once Vercel gives you a domain, set the Render variables
+`CORS_ALLOWED_ORIGINS` and `CSRF_TRUSTED_ORIGINS` to that origin, including
+`https://` and with no trailing slash. For example:
+
+```text
+CORS_ALLOWED_ORIGINS=https://your-project.vercel.app
+CSRF_TRUSTED_ORIGINS=https://your-project.vercel.app
 ```
 
-The API is served under `/api/auth/`. Create branches, products, staff users,
-and initial branch prices through Django admin before using the dashboards.
+For a custom Vercel domain, list both origins separated by commas. The Render
+service URL must also be in `ALLOWED_HOSTS`; the Blueprint currently sets
+`valuecustomer-api.onrender.com`, so update it if Render assigns a different
+service name. Use a separate `SECRET_KEY` for production. Never commit secret
+values.
 
-## Run the frontend
+The frontend can be deployed first to learn its Vercel URL. Add that URL to
+Render, then set the final Render service URL in Vercel and redeploy the
+frontend. Render's `preDeployCommand` applies Django migrations before each
+new service version starts. The tracked `frontend/.env` is only a local
+development default; Vercel project variables override it at build time.
 
-In another terminal:
+## Production database note
 
-```sh
-cd frontend
-npm install
-npm run dev
-```
-
-The frontend API client uses the Vite environment variable
-`VITE_API_BASE_URL` when provided. Set it to the backend API origin in your
-local `.env` file if the backend does not run at the configured default.
-
-## User roles
-
-- Customers can browse branch stock, place online orders, save their primary map location, and view their rank and purchase history.
-- Employees can create customer accounts and record sales.
-- Employees see customers highlighted by loyalty rank and lifetime spend.
-- Managers can see their assigned branch report and update its product prices.
-- Directors can view daily profit, customer demand markets, branch recommendations, and top selling products.
-
-Set `VITE_GOOGLE_MAPS_API_KEY` to enable Google Maps pin selection and place search. Without it, the location form offers a Google Maps preview and manual location entry.
-
-## Development checks
-
-```sh
-cd frontend
-npm run lint
-npm run build
-
-cd ../backend
-python manage.py check
-python manage.py test
-```
-
-## Before production
-
-Configure a production secret key, allowed hosts, database, HTTPS, and a
-production frontend origin. Review Django's deployment checklist and set
-`DEBUG` to `False`. The current local SQLite database and Django development
-server are intended for development.
+Use the managed PostgreSQL database in `render.yaml`; the default SQLite
+database is for local development only. Copy any data you need from local
+SQLite separately before launch. Render's free database tier is not suitable
+for persistent production data; choose a paid database plan for production.

@@ -174,6 +174,19 @@ class SaleCreateSerializer(serializers.Serializer):
 
 class OnlineOrderCreateSerializer(serializers.Serializer):
      items=SaleItemInputSerializer(many=True,allow_empty=False)
+     address=serializers.CharField(max_length=500,required=False,allow_blank=True)
+     city=serializers.CharField(max_length=100,required=False,allow_blank=True)
+     country=serializers.CharField(max_length=100,required=False,allow_blank=True)
+     latitude=serializers.DecimalField(max_digits=9,decimal_places=6,required=False,allow_null=True)
+     longitude=serializers.DecimalField(max_digits=9,decimal_places=6,required=False,allow_null=True)
+
+     def validate(self,attrs):
+          latitude=attrs.get("latitude"); longitude=attrs.get("longitude")
+          if (latitude is None) != (longitude is None):
+               raise serializers.ValidationError("Provide both order map coordinates or leave both empty.")
+          if latitude is not None and not (-90<=latitude<=90 and -180<=longitude<=180):
+               raise serializers.ValidationError("Order coordinates are outside the valid range.")
+          return attrs
 
 
 class CustomerLocationSerializer(serializers.Serializer):
