@@ -4,7 +4,7 @@ services:
     runtime: python
     rootDir: backend
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput
-    startCommand: gunicorn CustomerValue.wsgi:application
+    startCommand: python manage.py migrate && python manage.py ensure_admin_user && gunicorn CustomerValue.wsgi:application
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.7
@@ -24,7 +24,10 @@ services:
         sync: false
       - key: SECURE_SSL_REDIRECT
         value: "True"
-    preDeployCommand: python manage.py migrate
+      - key: DJANGO_ADMIN_EMAIL
+        sync: false
+      - key: DJANGO_ADMIN_PASSWORD
+        sync: false
 databases:
   - name: valuecustomer-db
     plan: basic-256mb
